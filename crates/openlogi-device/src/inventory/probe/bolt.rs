@@ -2,7 +2,11 @@
 //! the arrival drain adds what is live, and the slots' feature tables are walked
 //! concurrently once the register phase is released.
 
-use std::{collections::HashMap, sync::Arc, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use futures_concurrency::future::Join as _;
 use hidpp::{
@@ -20,7 +24,7 @@ use tracing::{debug, warn};
 
 use super::{
     MAX_BOLT_SLOTS, NodeProbe, PassContext, ProbeVerdict, RECEIVER_OPERATION_TIMEOUT,
-    RECEIVER_UID_TIMEOUT,
+    RECEIVER_UID_TIMEOUT, arrival_wait,
 };
 use crate::backend::NodeInfo;
 use crate::host_lock::ReceiverRegisterPhase;
@@ -58,8 +62,13 @@ pub(super) async fn probe_bolt_receiver(
         .ok()
         .and_then(Result::ok);
 
-    let connections =
-        drain_device_arrival(&bolt, pass.subscriptions, pass.timeouts.arrival_drain).await;
+    let connections = drain_device_arrival(
+        &bolt,
+        pairing_count,
+        pass.subscriptions,
+        pass.timeouts.arrival_drain,
+    )
+    .await;
     debug!(events = connections.len(), "drained device-arrival events");
     let by_slot: HashMap<u8, BoltDeviceConnection> =
         connections.into_iter().map(|c| (c.index, c)).collect();
@@ -105,10 +114,11 @@ pub(super) async fn probe_bolt_receiver(
 /// `slot_results` holds one entry per *occupied* slot in slot order — empty or
 /// unreadable slots are dropped in phase 1 ([`read_bolt_slot_identity`]) and
 /// never reach here. The verdict is `Healthy` only when the pairing-count
-/// register answered AND every counted slot was readable: `None` (the
-/// receiver didn't answer, e.g. a parked channel) or a shortfall is "couldn't
-/// fully check", so the ledger replays the last good snapshot instead of
-/// presenting the partial walk as the new truth (#218). A slot whose feature
+/// register answered AND every counted slot was readable. `None` (the
+/// receiver didn't answer, e.g. a parked channel) is `Failed`; a shortfall is
+/// `Partial`. Both are "couldn't fully check", so the ledger replays the last
+/// good snapshot instead of presenting the partial walk as the new truth
+/// (#218); `Partial` also tells it the receiver is alive. A slot whose feature
 /// walk merely timed out still counts here — it falls back to cached/identity
 /// data in [`walk_bolt_slot`].
 pub(in crate::inventory) fn assemble_bolt_probe(
@@ -171,11 +181,17 @@ pub(in crate::inventory) fn assemble_bolt_probe(
             "paired-device count mismatch — some slots may be unreadable"
         );
     }
-    let answered_in_full = pairing_count.is_some_and(|count| readable_slots == usize::from(count));
+    let verdict = match pairing_count {
+        Some(count) if readable_slots == usize::from(count) => {
+            ProbeVerdict::Healthy { complete: true }
+        }
+        Some(_) => ProbeVerdict::Partial,
+        None => ProbeVerdict::Failed,
+    };
 
     NodeProbe {
         inventory: Some(DeviceInventory { receiver, paired }),
-        verdict: ProbeVerdict::healthy_when(answered_in_full),
+        verdict,
         outcomes,
     }
 }
@@ -333,6 +349,7 @@ async fn walk_bolt_slot(
 
 async fn drain_device_arrival(
     bolt: &BoltReceiver,
+    pairing_count: u8,
     subscriptions: Option<&EventSubscriptionHandle>,
     idle_timeout: Duration,
 ) -> Vec<BoltDeviceConnection> {
@@ -361,9 +378,14 @@ async fn drain_device_arrival(
     }
 
     let mut out = Vec::new();
+    let mut seen_slots = HashSet::with_capacity(usize::from(pairing_count));
     loop {
-        match timeout(idle_timeout, rx.recv()).await {
-            Ok(Ok(BoltEvent::DeviceConnection(c))) => out.push(c),
+        let wait = arrival_wait(seen_slots.len(), pairing_count, idle_timeout);
+        match timeout(wait, rx.recv()).await {
+            Ok(Ok(BoltEvent::DeviceConnection(c))) => {
+                seen_slots.insert(c.index);
+                out.push(c);
+            }
             Ok(Ok(_)) => {} // BoltEvent is non_exhaustive; ignore future variants
             Ok(Err(_)) | Err(_) => break,
         }

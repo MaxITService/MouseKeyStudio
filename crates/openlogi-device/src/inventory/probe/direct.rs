@@ -123,7 +123,11 @@ pub(super) async fn probe_direct(
         // prior entry for this node be evicted.
         return NodeProbe {
             inventory: None,
-            verdict: ProbeVerdict::healthy_when(walk_succeeded),
+            verdict: if walk_succeeded {
+                ProbeVerdict::Healthy { complete: true }
+            } else {
+                ProbeVerdict::Failed
+            },
             outcomes: vec![CacheOutcome::Unkeyed],
         };
     }
