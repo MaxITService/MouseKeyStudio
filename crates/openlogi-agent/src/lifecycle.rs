@@ -98,7 +98,7 @@ struct Booted {
     /// The hook kill-switch, startup-only on purpose: flipping it requires
     /// an agent restart, which the config docs state.
     capture_mouse_events: bool,
-    low_memory_mode: bool,
+    overlay_disabled: bool,
     #[cfg(target_os = "macos")]
     launch_at_login: bool,
     /// Releases the main thread's tray loop once the agent arms.
@@ -114,7 +114,7 @@ impl Booted {
     ) -> Option<Self> {
         // Read before `config` moves into the orchestrator.
         let capture_mouse_events = config.app_settings.capture_mouse_events;
-        let low_memory_mode = config.app_settings.low_memory_mode;
+        let overlay_disabled = config.app_settings.overlay_disabled();
         #[cfg(target_os = "macos")]
         let launch_at_login = config.app_settings.launch_at_login;
         let core = startup::bootstrap(config).await?;
@@ -125,7 +125,7 @@ impl Booted {
             signals: ShutdownSignals::install(),
             shutdown_requests,
             capture_mouse_events,
-            low_memory_mode,
+            overlay_disabled,
             #[cfg(target_os = "macos")]
             launch_at_login,
             #[cfg(target_os = "macos")]
@@ -227,7 +227,7 @@ impl Wanted {
             signals,
             shutdown_requests,
             capture_mouse_events,
-            low_memory_mode,
+            overlay_disabled,
             #[cfg(target_os = "macos")]
             armed_tx,
             ..
@@ -236,7 +236,7 @@ impl Wanted {
         let _ = armed_tx.send(());
         #[cfg(target_os = "macos")]
         armed_session::record();
-        overlay::configure(low_memory_mode);
+        overlay::configure(overlay_disabled);
         overlay::spawn();
         prompt_missing_accessibility(capture_mouse_events);
         let virtual_keyboard = VirtualKeyboard::install();

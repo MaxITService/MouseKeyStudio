@@ -8,6 +8,16 @@ fn low_memory_mode_defaults_off_and_survives_a_save() {
     let legacy: Config =
         toml::from_str("schema_version = 11\n[app_settings]\nlaunch_at_login = false\n").unwrap();
     assert!(!legacy.app_settings.low_memory_mode);
+    assert!(!legacy.app_settings.overlay_disabled());
+    let mut legacy: Config =
+        toml::from_str("schema_version = 12\n[app_settings]\nlow_memory_mode = true").unwrap();
+    assert!(legacy.app_settings.overlay_disabled());
+    legacy.app_settings.preload_overlay_in_low_memory = true;
+    let mut saved = write_and_read(&legacy);
+    assert!(saved.app_settings.low_memory_mode);
+    assert!(!saved.app_settings.overlay_disabled());
+    saved.app_settings.low_memory_mode = false;
+    assert!(!saved.app_settings.overlay_disabled());
     let mut config = Config::default();
     config.app_settings.low_memory_mode = true;
     config.set_binding(

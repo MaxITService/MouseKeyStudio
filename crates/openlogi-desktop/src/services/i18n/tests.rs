@@ -9,7 +9,12 @@ use crate::ui::action::localized_action_label;
 #[test]
 fn low_memory_control_label_and_explanation_resolve_in_every_locale() {
     for (locale, _) in openlogi_core::locale::SUPPORTED {
-        for key in ["app.low_memory_mode", "app.low_memory_mode_description"] {
+        for key in [
+            "app.low_memory_mode",
+            "app.low_memory_mode_description",
+            "app.preload_overlay",
+            "app.preload_overlay_description",
+        ] {
             let text = rust_i18n::t!(key, locale = locale);
             assert_ne!(text, key, "missing {key} in {locale}");
             assert!(!text.trim().is_empty());

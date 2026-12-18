@@ -66,6 +66,10 @@ optional physical device key.
 `[app_settings]` contains application-wide preferences:
 
 - startup, update, menu-bar / tray, input-capture, and asset-download toggles
+- `low_memory_mode = true` stops the overlay, including the Actions Ring and
+  on-screen notices. To keep them ready, enable **Preload overlay in low memory
+  mode** in Settings → General or set `preload_overlay_in_low_memory = true`.
+  This uses more memory. The default is `false` and normal mode always preloads.
 - `asset_source`: `automatic`, `openlogi`, `cloudflare`, or `fastly`
 - `language`, `appearance`, `device_view_mode` (`grid`, `list`, or `carousel`),
   optional theme names, and optional UI radius

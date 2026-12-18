@@ -111,6 +111,7 @@ pub(super) fn general_page(
     );
 
     let group = group
+        .item(overlay_preload_item())
         .item(low_battery_notifications_item())
         .item(lock_key_notifications_item());
 
@@ -130,6 +131,22 @@ pub(super) fn general_page(
                 .title(tr!("config_location.title"))
                 .item(SettingItem::render(move |_, _, _| config_location.clone())),
         )
+}
+
+fn overlay_preload_item() -> SettingItem {
+    SettingItem::new(
+        tr!("app.preload_overlay"),
+        SettingField::switch(
+            |cx| {
+                AppState::try_read(cx)
+                    .is_some_and(|s| s.app_settings().preload_overlay_in_low_memory)
+            },
+            |enabled, cx| {
+                AppState::apply(cx, |state| state.commit_overlay_preload(enabled));
+            },
+        ),
+    )
+    .description(tr!("app.preload_overlay_description"))
 }
 
 fn mouse_profile_target_item() -> SettingItem {

@@ -1701,6 +1701,17 @@ fn many_long_profiles_keep_the_inspector_inside_the_window(cx: &mut gpui::TestAp
                 .app_settings()
                 .low_memory_mode
         );
+        let disabled = |cx: &gpui::App| {
+            AppState::try_read(cx)
+                .unwrap()
+                .app_settings()
+                .overlay_disabled()
+        };
+        assert!(disabled(cx));
+        AppState::apply(cx, |state| state.commit_overlay_preload(true));
+        assert!(!disabled(cx));
+        AppState::apply(cx, |state| state.commit_overlay_preload(false));
+        assert!(disabled(cx));
     });
     cx.update(|window, cx| {
         let record_key = AppState::try_read(cx)

@@ -119,7 +119,7 @@ impl AgentServer {
                 #[cfg(target_os = "macos")]
                 let show_in_menu_bar = config.app_settings.show_in_menu_bar;
                 let language = config.app_settings.language.clone();
-                let low_memory_mode = config.app_settings.low_memory_mode;
+                let overlay_disabled = config.app_settings.overlay_disabled();
                 #[cfg(target_os = "windows")]
                 crate::tray_windows::configure(&config);
                 match saved {
@@ -132,7 +132,7 @@ impl AgentServer {
                 }
                 self.observable.set_config_revision(revision);
                 self.dispatcher.cancel_all_buttons();
-                crate::overlay::configure(low_memory_mode);
+                crate::overlay::configure(overlay_disabled);
                 // The GUI's launch-at-login toggle reaches us through this
                 // reload, so re-reconcile the autostart from the new config.
                 crate::autostart::reconcile(&autostart_settings);

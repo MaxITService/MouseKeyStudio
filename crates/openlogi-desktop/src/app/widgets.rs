@@ -46,7 +46,15 @@ pub(super) fn settings_button() -> impl IntoElement {
 
 /// Shared app-wide overlay memory policy for both main-window headers.
 pub(super) fn low_memory_control(cx: &gpui::App) -> impl IntoElement {
-    let enabled = AppState::try_read(cx).is_some_and(|state| state.app_settings().low_memory_mode);
+    let (enabled, preload) = AppState::try_read(cx)
+        .map(|state| {
+            let settings = state.app_settings();
+            (
+                settings.low_memory_mode,
+                settings.preload_overlay_in_low_memory,
+            )
+        })
+        .unwrap_or_default();
     h_flex()
         .id("low-memory-control")
         .debug_selector(|| "low-memory-control".into())
@@ -63,8 +71,13 @@ pub(super) fn low_memory_control(cx: &gpui::App) -> impl IntoElement {
                     }),
             ),
         )
-        .tooltip(|window, cx| {
-            Tooltip::new(tr!("app.low_memory_mode_description")).build(window, cx)
+        .tooltip(move |window, cx| {
+            Tooltip::new(if preload {
+                tr!("app.preload_overlay_description")
+            } else {
+                tr!("app.low_memory_mode_description")
+            })
+            .build(window, cx)
         })
 }
 

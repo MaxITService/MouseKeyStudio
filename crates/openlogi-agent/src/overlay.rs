@@ -24,19 +24,19 @@ use succession::supervision::{Event, Supervisor};
 use succession::{Role, Run};
 use tracing::{info, warn};
 
-static LOW_MEMORY_MODE: AtomicBool = AtomicBool::new(false);
+static OVERLAY_DISABLED: AtomicBool = AtomicBool::new(false);
 static UNLOAD_WORKER: Once = Once::new();
 
 /// Update the overlay policy without interrupting device or macro processing.
-pub fn configure(low_memory_mode: bool) {
-    LOW_MEMORY_MODE.store(low_memory_mode, Ordering::SeqCst);
-    if low_memory_mode {
+pub fn configure(overlay_disabled: bool) {
+    OVERLAY_DISABLED.store(overlay_disabled, Ordering::SeqCst);
+    if overlay_disabled {
         UNLOAD_WORKER.call_once(|| {
             let result = std::thread::Builder::new()
                 .name("openlogi-overlay-unload".into())
                 .spawn(|| {
                     loop {
-                        if LOW_MEMORY_MODE.load(Ordering::SeqCst) {
+                        if OVERLAY_DISABLED.load(Ordering::SeqCst) {
                             evict_overlay();
                         }
                         // Also catches a child whose role claim landed after the toggle.
@@ -66,7 +66,7 @@ pub fn spawn() {
         .name("openlogi-overlay-supervisor".into())
         .spawn(move || {
             let mut spawn = move || {
-                if LOW_MEMORY_MODE.load(Ordering::SeqCst) {
+                if OVERLAY_DISABLED.load(Ordering::SeqCst) {
                     return Err(std::io::Error::other("overlay disabled by low-memory mode"));
                 }
                 Command::new(&binary)
@@ -79,7 +79,7 @@ pub fn spawn() {
             // changes hands.
             let mut pressed_anonymous = false;
             loop {
-                if LOW_MEMORY_MODE.load(Ordering::SeqCst) {
+                if OVERLAY_DISABLED.load(Ordering::SeqCst) {
                     std::thread::sleep(Duration::from_millis(500));
                     continue;
                 }

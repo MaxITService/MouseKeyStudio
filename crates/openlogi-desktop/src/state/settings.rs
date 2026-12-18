@@ -64,6 +64,15 @@ impl AppState {
         StateEvent::SettingsChanged.into()
     }
 
+    pub fn commit_overlay_preload(&mut self, enabled: bool) -> StateEvents {
+        if self.config.app_settings.preload_overlay_in_low_memory != enabled {
+            self.config
+                .edit(|config| config.app_settings.preload_overlay_in_low_memory = enabled);
+            self.persist_and_reload("overlay preload");
+        }
+        StateEvent::SettingsChanged.into()
+    }
+
     /// App-wide settings backing the Settings window (launch-at-login,
     /// update check). Read-only view; mutate via the `commit_*` methods below
     /// so the change is persisted.

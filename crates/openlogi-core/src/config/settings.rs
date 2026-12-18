@@ -314,9 +314,12 @@ pub struct AppSettings {
     /// Logi Options+; off switches instantly. Only macOS reads it.
     #[serde(default = "default_true")]
     pub animate_desktop_switch: bool,
-    /// Keep the overlay helper unloaded, disabling Actions Ring and visual notices.
+    /// Unload the overlay helper unless preloading is explicitly enabled.
     #[serde(default)]
     pub low_memory_mode: bool,
+    /// Keep Actions Ring and notices ready even in low-memory mode.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub preload_overlay_in_low_memory: bool,
     /// Physical device to open from the Windows tray; absent opens the gallery.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tray_device: Option<String>,
@@ -497,6 +500,12 @@ fn rounded_sensitivity(value: f32) -> u8 {
 }
 
 impl AppSettings {
+    /// Whether the agent should stop the overlay and suppress respawns.
+    #[must_use]
+    pub const fn overlay_disabled(&self) -> bool {
+        self.low_memory_mode && !self.preload_overlay_in_low_memory
+    }
+
     /// `skip_serializing_if` helper: true when nothing diverges from the
     /// default, so empty settings don't clutter `config.toml`.
     #[must_use]
@@ -534,6 +543,7 @@ impl Default for AppSettings {
             lock_key_notifications: true,
             animate_desktop_switch: true,
             low_memory_mode: false,
+            preload_overlay_in_low_memory: false,
             tray_device: None,
             autostart_as_admin: false,
             tray_battery: false,
