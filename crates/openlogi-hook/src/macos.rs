@@ -685,6 +685,22 @@ fn thread_main(
                 ) {
                     tap_disabled.store(true, Ordering::Release);
                 }
+                if matches!(
+                    etype,
+                    CGEventType::MouseMoved
+                        | CGEventType::LeftMouseDragged
+                        | CGEventType::RightMouseDragged
+                        | CGEventType::OtherMouseDragged
+                        | CGEventType::LeftMouseDown
+                        | CGEventType::LeftMouseUp
+                        | CGEventType::RightMouseDown
+                        | CGEventType::RightMouseUp
+                        | CGEventType::OtherMouseDown
+                        | CGEventType::OtherMouseUp
+                        | CGEventType::ScrollWheel
+                ) {
+                    crate::pointer::note_activity();
+                }
                 callback_activity.enter(callback_signals.now_millis());
                 let disposition = run_tap_callback(cb.as_ref(), etype, event);
                 callback_activity.exit();
@@ -739,7 +755,9 @@ fn thread_main(
     // Armed on the tap thread and dropped with it, so the grant watch's
     // observers go away when the tap does.
     let probe = ProbeCue::arm();
+    let motion = crate::pointer::MotionTracking::start();
     service_tap(&tap, &signals, &tap_disabled, &probe);
+    drop(motion);
     // Every exit uses the short teardown budget, including a revoked grant
     // or exhausted re-arm budget that leaves the loop in `Probing`.
     signals.mark_armed();
