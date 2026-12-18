@@ -7,13 +7,12 @@ use gpui::{
 };
 use gpui_base::Button as BaseButton;
 use gpui_component::{
-    Disableable as _, Icon, IconName, Selectable as _, Sizable as _,
+    Disableable as _, Icon, IconName, Selectable as _,
     button::{Button, ButtonGroup},
     description_list::{DescriptionItem, DescriptionList},
     h_flex,
     scroll::ScrollableElement as _,
     switch::Switch,
-    tag::Tag,
     v_flex,
 };
 use openlogi_core::config::{OnboardMemory, ScrollResolution};
@@ -396,11 +395,6 @@ fn pointer_tab(
                         tr!("pointer.momentum_title"),
                         Icon::empty().path("action-icons/mouse.svg"),
                         momentum_panel.clone().into_any_element(),
-                    )
-                    .title_suffix(
-                        Tag::secondary()
-                            .small()
-                            .child(tr!("pointer.momentum_macos_only")),
                     ),
                 ),
             ),
