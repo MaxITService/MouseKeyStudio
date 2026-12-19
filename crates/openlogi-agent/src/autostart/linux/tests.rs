@@ -78,8 +78,7 @@ fn unit_path_uses_home_fallback() {
 fn generated_unit_lives_below_the_user_config_tier() {
     let generated = generated_unit_path().expect("generated path resolves");
     let legacy = legacy_unit_path().expect("legacy path resolves");
-    let config_home =
-        mousekey - studio_core::paths::xdg_config_home().expect("config home resolves");
+    let config_home = openlogi_core::paths::xdg_config_home().expect("config home resolves");
 
     assert!(
         !generated.starts_with(&config_home),

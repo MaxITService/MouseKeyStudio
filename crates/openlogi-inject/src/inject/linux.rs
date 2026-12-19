@@ -784,6 +784,19 @@ fn held_keycode(key: HeldKey) -> Option<KeyCode> {
     }
 }
 
+const HID_DIGITS: [KeyCode; 10] = [
+    KeyCode::KEY_1,
+    KeyCode::KEY_2,
+    KeyCode::KEY_3,
+    KeyCode::KEY_4,
+    KeyCode::KEY_5,
+    KeyCode::KEY_6,
+    KeyCode::KEY_7,
+    KeyCode::KEY_8,
+    KeyCode::KEY_9,
+    KeyCode::KEY_0,
+];
+
 /// Map a platform-neutral USB HID keyboard usage to evdev.
 fn hid_usage_to_linux(usage: u8) -> Option<KeyCode> {
     const LETTERS: [KeyCode; 26] = [
@@ -814,18 +827,6 @@ fn hid_usage_to_linux(usage: u8) -> Option<KeyCode> {
         KeyCode::KEY_Y,
         KeyCode::KEY_Z,
     ];
-    const DIGITS: [KeyCode; 10] = [
-        KeyCode::KEY_1,
-        KeyCode::KEY_2,
-        KeyCode::KEY_3,
-        KeyCode::KEY_4,
-        KeyCode::KEY_5,
-        KeyCode::KEY_6,
-        KeyCode::KEY_7,
-        KeyCode::KEY_8,
-        KeyCode::KEY_9,
-        KeyCode::KEY_0,
-    ];
     const FUNCTIONS: [KeyCode; 20] = [
         KeyCode::KEY_F1,
         KeyCode::KEY_F2,
@@ -850,7 +851,7 @@ fn hid_usage_to_linux(usage: u8) -> Option<KeyCode> {
     ];
     match usage {
         0x04..=0x1d => LETTERS.get(usize::from(usage - 0x04)).copied(),
-        0x1e..=0x27 => DIGITS.get(usize::from(usage - 0x1e)).copied(),
+        0x1e..=0x27 => HID_DIGITS.get(usize::from(usage - 0x1e)).copied(),
         0x3a..=0x45 => FUNCTIONS.get(usize::from(usage - 0x3a)).copied(),
         0x68..=0x6f => FUNCTIONS.get(usize::from(usage - 0x68 + 12)).copied(),
         0xe0 => Some(KeyCode::KEY_LEFTCTRL),
