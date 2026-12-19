@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.23] - 2026-12-19
+
+### Added
+
+- Run `mks api reload` to apply external configuration edits and report errors.
+- Optionally preload the overlay in low-memory mode. It remains off by default.
+
+### Changed
+
+- Defer startup checks, allow concurrent agent requests and reuse the overlay connection.
+- Skip pointer tracking in focused-window mode and reuse verified DPI channels.
+- Back off retries for unresponsive devices and shorten receiver discovery waits.
+
+### Fixed
+
+- On Windows, momentum scrolling continues while the wheel spins and stops when you catch it.
+
 ## [0.8.22] - 2026-11-21
 
 ### Fixed
