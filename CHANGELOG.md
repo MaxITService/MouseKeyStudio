@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.24] - 2026-12-20
+
+### Fixed
+
+- On supported G-series mice, assigning G-Shift in one profile no longer causes other profiles to intercept native Middle, Back and Forward clicks.
+- Remapped mouse buttons now stay pressed until you release them, so games can distinguish a tap from a hold. If two controls hold the same button, releasing one keeps it pressed until you release the other.
+
 ## [0.8.23] - 2026-12-19
 
 ### Added
