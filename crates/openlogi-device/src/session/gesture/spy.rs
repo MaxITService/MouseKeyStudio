@@ -13,7 +13,7 @@ use hidpp::{
     },
     protocol::v20::{self, Hidpp20Error},
 };
-use openlogi_core::binding::ButtonId;
+use openlogi_core::binding::{ButtonId, MouseButton};
 use openlogi_core::hid::{ProfileIndex, ReportRate, WriteError};
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
@@ -36,6 +36,8 @@ pub enum OnboardTarget {
 pub enum SlotRoute {
     /// The button's own HID report, as the OS sees it.
     Native,
+    /// A standard HID mouse button report emitted directly by firmware.
+    NativeButton(MouseButton),
     /// Muted in the mapping and dispatched from spy reports.
     Captured,
 }
@@ -56,6 +58,7 @@ impl HostMode {
             .map(|&(button, route)| match route {
                 SlotRoute::Captured => 0,
                 SlotRoute::Native => native_hid_button(button),
+                SlotRoute::NativeButton(target) => hid_mouse_button(target),
             })
             .collect()
     }
@@ -66,6 +69,26 @@ impl HostMode {
             .zip(0u8..)
             .filter(|((_, route), _)| *route == SlotRoute::Captured)
             .map(|(&(button, _), slot)| (slot, button))
+    }
+
+    /// Buttons whose physical slots are owned by host mode rather than left
+    /// native on their own HID button (either muted for spy capture or remapped
+    /// in firmware to another HID button).
+    pub fn host_owned_buttons(&self) -> impl Iterator<Item = ButtonId> + '_ {
+        self.slots
+            .iter()
+            .filter(|(_, route)| *route != SlotRoute::Native)
+            .map(|&(button, _)| button)
+    }
+}
+
+fn hid_mouse_button(button: MouseButton) -> u8 {
+    match button {
+        MouseButton::Left => 1,
+        MouseButton::Right => 2,
+        MouseButton::Middle => 3,
+        MouseButton::Back => 4,
+        MouseButton::Forward => 5,
     }
 }
 
@@ -505,6 +528,30 @@ mod tests {
         };
         assert_eq!(host.mapping(), [1, 2, 3, 4, 0, 5]);
         assert_eq!(host.captured().collect::<Vec<_>>(), [(4, ButtonId::G6)]);
+    }
+
+    #[test]
+    fn mapping_emits_native_button_for_remapped_slot_without_capturing_it() {
+        let host = HostMode {
+            slots: vec![
+                (ButtonId::LeftClick, SlotRoute::Native),
+                (ButtonId::RightClick, SlotRoute::Native),
+                (ButtonId::MiddleClick, SlotRoute::Native),
+                (ButtonId::Back, SlotRoute::Native),
+                (ButtonId::Forward, SlotRoute::Captured),
+                (ButtonId::G6, SlotRoute::NativeButton(MouseButton::Forward)),
+            ],
+            report_rate: None,
+        };
+        assert_eq!(host.mapping(), [1, 2, 3, 4, 0, 5]);
+        assert_eq!(
+            host.captured().collect::<Vec<_>>(),
+            [(4, ButtonId::Forward)]
+        );
+        assert_eq!(
+            host.host_owned_buttons().collect::<Vec<_>>(),
+            [ButtonId::Forward, ButtonId::G6]
+        );
     }
 
     #[test]

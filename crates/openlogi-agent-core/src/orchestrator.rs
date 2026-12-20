@@ -860,9 +860,22 @@ impl Orchestrator {
                 gestures.remove(button);
             }
         }
-        let shift_bindings = key
+        let mut shift_bindings = key
             .map(|key| shift_bindings_for(&self.config, key, app))
             .unwrap_or_default();
+        if let Some(key) = key {
+            let plans = self.shared.capture_plans.borrow();
+            // G-series host mode owns every non-native slot in firmware: muted
+            // slots dispatch from `0x8110` spy reports, and remapped native-button
+            // slots emit another HID button directly. Drop those buttons from the
+            // OS hook so raw HID reports emitted by another slot (e.g. G6 mapped to
+            // MouseForward while Forward is captured) pass straight through.
+            for button in plans.host_owned_buttons_for(key) {
+                bindings.remove(&button);
+                gestures.remove(&button);
+                shift_bindings.remove(&button);
+            }
+        }
         let shift_latched = key.is_some_and(|key| self.config.gshift_latched(key));
         HookMaps {
             bindings,
@@ -1055,9 +1068,9 @@ impl Orchestrator {
     /// Rewrite every shared map from the current config + selected device.
     fn rebuild(&self) {
         let key = self.current_key();
+        self.publish_device_runtime();
         self.publish_hook_maps(self.hook_maps_for(key));
         self.publish_scroll_inversion(key);
-        self.publish_device_runtime();
     }
 
     /// Tell the capture layer whether to reverse the wheel for the selected
@@ -1090,8 +1103,8 @@ impl Orchestrator {
     /// inventory fast path (same set, fresh online flags) can't update one and
     /// forget the other — a waking device needs both its capture session and
     /// its DPI-cycle slot.
-    fn publish_device_runtime(&self) {
-        self.publish_capture_plans();
+    fn publish_device_runtime(&self) -> bool {
+        let capture_changed = self.publish_capture_plans();
         self.rebuild_dpi_cycles(self.current_key());
         self.publish_pointer_speeds(self.current_key());
         // Keyboard F-key bindings are global (not per-device), so they key off
@@ -1103,14 +1116,15 @@ impl Orchestrator {
             self.config.keyboard.bindings.clone(),
             "keyboard_bindings",
         );
-        publish_arc_if_changed(
+        let _ = publish_arc_if_changed(
             &self.host_switch_links_tx,
             host_switch_links(&self.config, &self.devices),
         );
-        publish_arc_if_changed(&self.keyboard_specs_tx, self.keyboard_specs_for());
-        publish_arc_if_changed(&self.watched_lights_tx, self.watched_lights());
+        let _ = publish_arc_if_changed(&self.keyboard_specs_tx, self.keyboard_specs_for());
+        let _ = publish_arc_if_changed(&self.watched_lights_tx, self.watched_lights());
         self.publish_lights();
-        publish_arc_if_changed(&self.key_display_specs_tx, self.key_display_specs_for());
+        let _ = publish_arc_if_changed(&self.key_display_specs_tx, self.key_display_specs_for());
+        capture_changed
     }
 
     /// What each online, enabled keypad's LCD keys should show: the glyph of
@@ -1146,8 +1160,8 @@ impl Orchestrator {
             .collect()
     }
 
-    fn publish_capture_plans(&self) {
-        publish_arc_if_changed(&self.capture_plans_tx, self.capture_publication());
+    fn publish_capture_plans(&self) -> bool {
+        publish_arc_if_changed(&self.capture_plans_tx, self.capture_publication())
     }
 
     /// Rewrite the per-device DPI-cycle map for every online device,
@@ -1334,7 +1348,9 @@ impl Orchestrator {
             return;
         }
         self.os_mouse_hook_available = available;
-        self.publish_capture_plans();
+        if self.publish_capture_plans() {
+            self.publish_hook_maps(self.hook_maps_for(self.current_key()));
+        }
     }
 
     /// Apply a fresh inventory snapshot. Always refreshes the snapshot the IPC
@@ -1471,7 +1487,9 @@ impl Orchestrator {
             // capture session nor its DPI-cycle slot. A rearm generation bump
             // also lands through this republish.
             self.devices = devices;
-            self.publish_device_runtime();
+            if self.publish_device_runtime() {
+                self.publish_hook_maps(self.hook_maps_for(self.current_key()));
+            }
             return;
         }
         self.devices = devices;
@@ -2032,10 +2050,11 @@ impl Orchestrator {
         }
         let previous = std::mem::replace(&mut self.current_app, id);
         self.apply_profile_transition(previous.as_deref());
-        self.publish_hook_maps(self.hook_maps_for(self.current_key()));
         // Capture plans are app-scoped (per-app binding overlays); republish
-        // them with the keyboard's effective bindings.
+        // them before hook maps so the hook drops slots owned by G-series host
+        // mode.
         self.publish_device_runtime();
+        self.publish_hook_maps(self.hook_maps_for(self.current_key()));
         // Sensor-only profiles and identical overlays keep the hold: a desktop
         // switch changing the front app must not end its own hold (#1634).
         let devices: HashSet<String> = self
@@ -2127,8 +2146,8 @@ impl Orchestrator {
         if self.config.app_settings.mouse_profile_target == MouseProfileTarget::Focused {
             return false;
         }
-        self.publish_hook_maps(self.hook_maps_for(self.current_key()));
         self.publish_capture_plans();
+        self.publish_hook_maps(self.hook_maps_for(self.current_key()));
         previous != self.mouse_context().1
     }
 
@@ -2558,14 +2577,14 @@ fn binds_keys_in_some_profile(config: &Config, config_key: &str) -> bool {
             })
 }
 
-fn publish_arc_if_changed<T: PartialEq>(publication: &watch::Sender<Arc<T>>, value: T) {
+fn publish_arc_if_changed<T: PartialEq>(publication: &watch::Sender<Arc<T>>, value: T) -> bool {
     publication.send_if_modified(|current| {
         if current.as_ref() == &value {
             return false;
         }
         *current = Arc::new(value);
         true
-    });
+    })
 }
 
 #[cfg(test)]

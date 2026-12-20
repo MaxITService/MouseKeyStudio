@@ -1079,3 +1079,64 @@ fn two_mouse_hidpp_plans_are_device_scoped_while_hook_fallback_is_selected_devic
         "the passive Windows fallback is one selected-device map, not a per-source map"
     );
 }
+
+#[test]
+fn g502_host_mode_drops_host_owned_slots_from_os_hook_maps() {
+    let mut config = Config::default();
+    let hold_i = Action::HoldShortcut("I".parse().expect("valid shortcut"));
+    config.set_binding("g502", ButtonId::Forward, Binding::Single(Action::GShift));
+    config.set_gshift_binding("g502", ButtonId::RightClick, Some(Action::Copy));
+    config.set_gshift_binding("g502", ButtonId::Back, Some(Action::PrevTab));
+    config.set_per_app_binding(
+        "g502",
+        "stalker2",
+        ButtonId::MiddleClick,
+        Some(Action::MiddleClick),
+    );
+    config.set_per_app_binding("g502", "stalker2", ButtonId::Back, Some(Action::MouseBack));
+    config.set_per_app_binding("g502", "stalker2", ButtonId::Forward, Some(hold_i));
+    config.set_per_app_binding("g502", "stalker2", ButtonId::G6, Some(Action::MouseForward));
+    config.devices.get_mut("g502").unwrap().profile_lock = Some("stalker2".into());
+
+    let mut mouse = dev("g502", 1, true);
+    mouse.model_key = "0409f".into();
+    let mut orch = orchestrator(config);
+    orch.devices = vec![mouse];
+    orch.rebuild();
+
+    let hook_maps = orch
+        .shared
+        .hook_maps
+        .read()
+        .expect("hook maps should not be poisoned");
+    assert!(
+        !hook_maps.bindings.contains_key(&ButtonId::Forward),
+        "captured Forward must leave HookMaps so G6's raw HID Forward passes through"
+    );
+    assert_eq!(
+        hook_maps.bindings.get(&ButtonId::MiddleClick),
+        Some(&Binding::Single(Action::MiddleClick))
+    );
+    assert_eq!(
+        hook_maps.bindings.get(&ButtonId::Back),
+        Some(&Binding::Single(Action::MouseBack))
+    );
+    assert_eq!(
+        hook_maps.shift_bindings.get(&ButtonId::RightClick),
+        Some(&Binding::Single(Action::Copy)),
+        "native primary buttons keep their G-Shift bindings in HookMaps"
+    );
+    drop(hook_maps);
+
+    // Going offline drops the HostMode plan and restores HookMaps.
+    orch.devices[0].online = false;
+    if orch.publish_device_runtime() {
+        orch.publish_hook_maps(orch.hook_maps_for(orch.current_key()));
+    }
+    let offline_maps = orch
+        .shared
+        .hook_maps
+        .read()
+        .expect("hook maps should not be poisoned");
+    assert!(offline_maps.bindings.contains_key(&ButtonId::Forward));
+}

@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use openlogi_core::binding::{
-    Action, Binding, ButtonId, GamingLayout, GestureDirection, default_binding,
+    Action, Binding, ButtonId, Effect, GamingLayout, GestureDirection, MouseButton, default_binding,
 };
 use openlogi_core::bindings::{button_bindings_for, hidpp_gesture_maps_for, oshook_gestures_for};
 use openlogi_core::config::{Config, MomentumScrolling, OnboardMemory, ThumbwheelSensitivity};
@@ -104,11 +104,19 @@ impl DeviceCapturePlan {
     #[must_use]
     pub fn with_onboard(mut self, config: &Config, layout: Option<&GamingLayout>) -> Self {
         let key = &self.dispatch.config_key;
-        let shift = config.uses_gshift(key);
+        // Only capture every remappable button for G-Shift when the active
+        // profile can actually enter the G-Shift layer. Keeping G-Shift bound
+        // in another profile must not mute native Middle/Back/Forward in a
+        // profile that never activates G-Shift.
+        let shift =
+            self.dispatch.shift_latched || self.dispatch.bindings.values().any(Binding::is_gshift);
         // Spy reports carry no motion, so gesture buttons stay with the OS hook.
-        let gestures = config.stored_bindings(key);
-        let keeps_gestures =
-            |button: ButtonId| matches!(gestures.get(&button), Some(Binding::Gesture(_)));
+        let keeps_gestures = |button: ButtonId| {
+            matches!(
+                self.dispatch.bindings.get(&button),
+                Some(Binding::Gesture(_))
+            )
+        };
         let may_capture = |button: ButtonId| {
             config.app_settings.capture_mouse_events || !button.is_os_hook_button()
         };
@@ -117,17 +125,43 @@ impl DeviceCapturePlan {
             Some(OnboardMemory::Profile(index)) => Some(OnboardTarget::Profile(index)),
             Some(OnboardMemory::Off) => layout.map(|layout| {
                 let diverted = &self.target.spec.divert_buttons;
+                let base_captured = |button: ButtonId| {
+                    layout.needs_host_mode(button)
+                        || (shift
+                            && may_capture(button)
+                            && !keeps_gestures(button)
+                            && layout.remappable().any(|b| b == button))
+                        || diverted.iter().any(|&(_, b)| b == button)
+                };
+                // A standard button left native in firmware stays owned by the
+                // OS hook. Another slot must not emit that button's raw HID
+                // code if the hook would intercept it (e.g. a gesture or
+                // wheel-hold target, or a remapped standard button when mouse
+                // capture is disabled).
+                let target_claimed_by_hook = |target: ButtonId| {
+                    !base_captured(target)
+                        && self.dispatch.bindings.get(&target).is_some_and(|binding| {
+                            !matches!(binding, Binding::Single(action) if *action == default_binding(target))
+                        })
+                };
                 OnboardTarget::Host(HostMode {
                     slots: layout
                         .buttons()
                         .map(|button| {
-                            let captured = layout.needs_host_mode(button)
-                                || (shift
-                                    && may_capture(button)
-                                    && !keeps_gestures(button)
-                                    && layout.remappable().any(|b| b == button))
-                                || diverted.iter().any(|&(_, b)| b == button);
-                            let route = if captured {
+                            let route = if !shift
+                                && let Some(Binding::Single(action)) =
+                                    self.dispatch.bindings.get(&button)
+                                && let Effect::Click(click) = action.effect()
+                                && let target = mouse_button_id(click)
+                                && !keeps_gestures(target)
+                                && (target == button || !target_claimed_by_hook(target))
+                            {
+                                if target == button {
+                                    SlotRoute::Native
+                                } else {
+                                    SlotRoute::NativeButton(click)
+                                }
+                            } else if base_captured(button) {
                                 SlotRoute::Captured
                             } else {
                                 SlotRoute::Native
@@ -227,6 +261,37 @@ impl CapturePublication {
         self.plans
             .iter()
             .any(|plan| plan.target.route == *route && plan.target.spec.divert_main_wheel.is_some())
+    }
+
+    /// Buttons whose physical slots are owned by G-series host mode for
+    /// `config_key` (captured by `0x8110` spy or remapped in firmware to
+    /// another HID button).
+    pub(crate) fn host_owned_buttons_for(
+        &self,
+        config_key: &str,
+    ) -> impl Iterator<Item = ButtonId> + '_ {
+        self.plans
+            .iter()
+            .find_map(|plan| {
+                (plan.dispatch.config_key == config_key)
+                    .then_some(&plan.target.spec.onboard)
+                    .and_then(|onboard| match onboard {
+                        Some(OnboardTarget::Host(host)) => Some(host),
+                        _ => None,
+                    })
+            })
+            .into_iter()
+            .flat_map(HostMode::host_owned_buttons)
+    }
+}
+
+const fn mouse_button_id(button: MouseButton) -> ButtonId {
+    match button {
+        MouseButton::Left => ButtonId::LeftClick,
+        MouseButton::Right => ButtonId::RightClick,
+        MouseButton::Middle => ButtonId::MiddleClick,
+        MouseButton::Back => ButtonId::Back,
+        MouseButton::Forward => ButtonId::Forward,
     }
 }
 
@@ -645,6 +710,89 @@ mod tests {
                 .unwrap()
                 .contains(&(ButtonId::Back, SlotRoute::Native)),
             "a gesture button keeps its native report for the OS hook"
+        );
+    }
+
+    #[test]
+    fn gshift_in_default_profile_does_not_capture_native_buttons_in_app_profile_without_gshift() {
+        let mut cfg = Config::default();
+        let layout = &openlogi_core::binding::G502_LIGHTSPEED;
+        let hold_i = Action::HoldShortcut("I".parse().expect("valid shortcut"));
+        let hold_5 = Action::HoldShortcut("5".parse().expect("valid shortcut"));
+        cfg.set_binding("g502", ButtonId::Forward, Binding::Single(Action::GShift));
+        cfg.set_binding("g502", ButtonId::G6, Binding::Single(Action::MouseForward));
+        cfg.set_per_app_binding(
+            "g502",
+            "stalker2",
+            ButtonId::MiddleClick,
+            Some(Action::MiddleClick),
+        );
+        cfg.set_per_app_binding("g502", "stalker2", ButtonId::Back, Some(Action::MouseBack));
+        cfg.set_per_app_binding("g502", "stalker2", ButtonId::Forward, Some(hold_i));
+        cfg.set_per_app_binding("g502", "stalker2", ButtonId::G6, Some(Action::MouseForward));
+        cfg.set_per_app_binding("g502", "stalker2", ButtonId::G9, Some(hold_5));
+
+        let game_plan = super::plan_for_device(
+            &cfg,
+            super::PlanDevice {
+                physical_key: PhysicalDeviceKey::parse("receiver:cafe:slot:2")
+                    .expect("fixture should be a physical key"),
+                config_key: "g502",
+                route: route(),
+                layout: Some(layout),
+            },
+            Some("stalker2"),
+            0,
+            true,
+        )
+        .with_onboard(&cfg, Some(layout));
+        let slots = host_slots(&game_plan).expect("host mode");
+        assert!(slots.contains(&(ButtonId::MiddleClick, SlotRoute::Native)));
+        assert!(slots.contains(&(ButtonId::Back, SlotRoute::Native)));
+        assert!(slots.contains(&(ButtonId::Forward, SlotRoute::Captured)));
+        assert!(slots.contains(&(ButtonId::G6, SlotRoute::NativeButton(MouseButton::Forward))));
+        assert!(slots.contains(&(ButtonId::G9, SlotRoute::Captured)));
+
+        // The default profile still binds G-Shift, so it keeps capturing every
+        // remappable slot.
+        let default_slots = host_slots(&g502_plan(&cfg)).expect("host mode");
+        assert!(default_slots.contains(&(ButtonId::MiddleClick, SlotRoute::Captured)));
+        assert!(default_slots.contains(&(ButtonId::Back, SlotRoute::Captured)));
+        assert!(default_slots.contains(&(ButtonId::G6, SlotRoute::Captured)));
+    }
+
+    #[test]
+    fn native_button_routing_respects_gesture_and_wheel_hold_targets() {
+        let mut cfg = Config::default();
+        cfg.set_binding("g502", ButtonId::G6, Binding::Single(Action::MouseBack));
+        cfg.set_gesture_mode("g502", ButtonId::Back, true);
+        let gesture_slots = host_slots(&g502_plan(&cfg)).expect("host mode");
+        assert!(gesture_slots.contains(&(ButtonId::Back, SlotRoute::Native)));
+        assert!(
+            gesture_slots.contains(&(ButtonId::G6, SlotRoute::Captured)),
+            "must not emit raw HID Back while the OS hook owns Back for gestures"
+        );
+
+        cfg.set_binding(
+            "g502",
+            ButtonId::Back,
+            Binding::WheelHold(WheelHoldBinding::horizontal_scroll(default_binding(
+                ButtonId::Back,
+            ))),
+        );
+        let wheel_hold_slots = host_slots(&g502_plan(&cfg)).expect("host mode");
+        assert!(wheel_hold_slots.contains(&(ButtonId::Back, SlotRoute::Native)));
+        assert!(
+            wheel_hold_slots.contains(&(ButtonId::G6, SlotRoute::Captured)),
+            "must not emit raw HID Back while the OS hook owns Back for wheel-hold"
+        );
+
+        cfg.set_binding("g502", ButtonId::Back, Binding::Single(Action::Copy));
+        let captured_slots = host_slots(&g502_plan(&cfg)).expect("host mode");
+        assert!(captured_slots.contains(&(ButtonId::Back, SlotRoute::Captured)));
+        assert!(
+            captured_slots.contains(&(ButtonId::G6, SlotRoute::NativeButton(MouseButton::Back))),
+            "once Back is captured in host mode, G6 can emit raw HID Back directly"
         );
     }
 
