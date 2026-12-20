@@ -7,12 +7,14 @@ New-Item -ItemType Directory -Path $release -Force | Out-Null
 foreach ($name in @('mousekey-studio.exe', 'mks-agent.exe', 'mks-overlay.exe', 'mks.exe')) {
     Set-Content -LiteralPath (Join-Path $release $name) -Value "test payload: $name" -Encoding ascii
 }
+Copy-Item -LiteralPath (Get-Process -Id $PID).Path -Destination (Join-Path $release 'mousekey-studio.exe') -Force
 Set-Content -LiteralPath (Join-Path $release 'THIRD-PARTY-NOTICES.txt') -Value 'test notices'
 Set-Content -LiteralPath (Join-Path $release 'config.toml') -Value 'private profile sentinel'
 Set-Content -LiteralPath (Join-Path $release 'credentials.json') -Value 'private credential sentinel'
 & "$PSScriptRoot/Package-Portable.ps1" -ReleaseDirectory $release -OutputDirectory $output
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-$zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $output 'MouseKeyStudio-windows-x64.zip'))
+$package = & "$PSScriptRoot/Get-PackageName.ps1" -ReleaseDirectory $release
+$zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $output "$package.zip"))
 try {
     $entries = @($zip.Entries | Where-Object { $_.Name } | ForEach-Object { $_.FullName.Replace('\', '/') })
     $expected = @(
@@ -23,9 +25,9 @@ try {
     if (Compare-Object ($expected | Sort-Object) ($entries | Sort-Object)) {
         throw "Unexpected portable archive entries: $entries"
     }
-    $stream = [IO.StreamReader]::new($zip.GetEntry('Mouse & Key Studio/MouseKeyStudio.exe').Open())
+    $stream = $zip.GetEntry('Mouse & Key Studio/MouseKeyStudio.exe').Open()
     try {
-        if ($stream.ReadToEnd().Trim() -ne 'test payload: mousekey-studio.exe') {
+        if ((Get-FileHash -InputStream $stream).Hash -ne (Get-FileHash (Join-Path $release 'mousekey-studio.exe')).Hash) {
             throw 'The GUI was not packaged under the launchable filename.'
         }
     } finally { $stream.Dispose() }

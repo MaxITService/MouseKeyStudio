@@ -36,6 +36,7 @@ directory = "settings"
 @echo off
 start "" "%~dp0MouseKeyStudio.exe"
 '@ | Set-Content -LiteralPath (Join-Path $bundle 'Start-MouseKeyStudio.cmd') -Encoding ascii
-$archive = Join-Path $OutputDirectory 'MouseKeyStudio-windows-x64.zip'
+$package = & "$PSScriptRoot/Get-PackageName.ps1" -ReleaseDirectory $ReleaseDirectory
+$archive = Join-Path $OutputDirectory "$package.zip"
 Compress-Archive -LiteralPath $bundle -DestinationPath $archive -CompressionLevel Optimal -Force
 Write-Output "Portable bundle: $archive"

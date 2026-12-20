@@ -1,4 +1,8 @@
-param([string]$MsiFile = (Join-Path $PSScriptRoot '../target/portable/MouseKeyStudio-windows-x64.msi'))
+param([string]$MsiFile)
+if (!$MsiFile) {
+    $package = & "$PSScriptRoot/Get-PackageName.ps1"
+    $MsiFile = Join-Path $PSScriptRoot "../target/portable/$package.msi"
+}
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/Read-MsiTable.ps1"
 $properties = @{}

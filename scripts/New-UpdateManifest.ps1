@@ -8,7 +8,6 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Use a stable numeric x.y.z version; build metadata is not an upgrade.' }
-if ((Split-Path -Leaf $MsiFile) -ne 'MouseKeyStudio-windows-x64.msi') { throw 'Expected the x64 Mouse & Key Studio MSI.' }
 foreach ($file in @($MsiFile, $SignatureFile)) {
     if (!(Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing update input: $file" }
 }
@@ -18,6 +17,8 @@ Read-MsiTable $MsiFile 'SELECT `Property`, `Value` FROM `Property`' @('Name', 'V
 if ($properties.ProductName -ne 'Mouse & Key Studio' -or $properties.ProductVersion -ne $Version) {
     throw 'The manifest version and product must match the actual MSI database.'
 }
+$package = & "$PSScriptRoot/Get-PackageName.ps1" -Version $Version
+if ((Split-Path -Leaf $MsiFile) -cne "$package.msi") { throw 'Unexpected MSI filename.' }
 & $Minisign -V -m $MsiFile -x $SignatureFile -P $PublicKey.Trim()
 if ($LASTEXITCODE -ne 0) { throw 'MSI signature verification failed; no manifest written.' }
 $url = "https://github.com/MaxITService/MouseKeyStudio/releases/download/v$Version"
@@ -27,7 +28,7 @@ $manifest = [ordered]@{
     version = $Version
     assets = @([ordered]@{
         name = 'MouseKeyStudio-windows-x64.msi'
-        url = "$url/MouseKeyStudio-windows-x64.msi"
+        url = "$url/$package.msi"
         sha256 = (Get-FileHash -LiteralPath $MsiFile -Algorithm SHA256).Hash.ToLowerInvariant()
         signature = [IO.File]::ReadAllText([IO.Path]::GetFullPath($SignatureFile))
         size = (Get-Item -LiteralPath $MsiFile).Length

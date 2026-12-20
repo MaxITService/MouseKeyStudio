@@ -11,8 +11,8 @@ The workflow is `workflow_dispatch` only, has read-only repository permissions,
 never runs on PRs or pushes, and neither publishes a release nor uses signing
 secrets. Download its artifacts within 90 days:
 
-- `MouseKeyStudio-windows-x64.zip` — portable, settings in its `settings` subfolder.
-- `MouseKeyStudio-windows-x64.msi` — current-user installation, separate settings.
+- `MouseKeyStudio-<version>-windows-x64.zip` — portable, settings in its `settings` subfolder.
+- `MouseKeyStudio-<version>-windows-x64.msi` — current-user installation, separate settings.
 
 The optional input is a **public** minisign verification key, not a private key.
 Without it the application explicitly disables automatic updates. Executables

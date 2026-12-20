@@ -46,7 +46,8 @@ $manifest = Get-Content -LiteralPath $output -Raw | ConvertFrom-Json
 $asset = $manifest.assets[0]
 if ($manifest.version -ne $properties.ProductVersion -or
     $manifest.app_id -ne 'io.github.maxitservice.mousekeystudio' -or
-    $asset.url -ne "https://github.com/MaxITService/MouseKeyStudio/releases/download/v$($properties.ProductVersion)/MouseKeyStudio-windows-x64.msi" -or
+    $asset.name -cne 'MouseKeyStudio-windows-x64.msi' -or
+    $asset.url -ne "https://github.com/MaxITService/MouseKeyStudio/releases/download/v$($properties.ProductVersion)/MouseKeyStudio-$($properties.ProductVersion)-windows-x64.msi" -or
     $asset.sha256 -ne (Get-FileHash -LiteralPath $MsiFile -Algorithm SHA256).Hash.ToLowerInvariant() -or
     $asset.signature.Trim() -ne 'TEST FIXTURE ONLY - not a real signature' -or
     $asset.size -ne (Get-Item -LiteralPath $MsiFile).Length -or

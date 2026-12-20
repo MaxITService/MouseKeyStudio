@@ -10,11 +10,10 @@ $gui = Join-Path $release 'mousekey-studio.exe'
 foreach ($name in @('mousekey-studio.exe', 'mks-agent.exe', 'mks-overlay.exe', 'mks.exe', 'THIRD-PARTY-NOTICES.txt')) {
     if (!(Test-Path -LiteralPath (Join-Path $release $name) -PathType Leaf)) { throw "Missing MSI input: $name" }
 }
-$versionText = (Get-Item -LiteralPath $gui).VersionInfo.ProductVersion
-if ($versionText -notmatch '^(\d+)\.(\d+)\.(\d+)') { throw 'GUI has no numeric product version.' }
-$version = "$($Matches[1]).$($Matches[2]).$($Matches[3])"
+$package = & "$PSScriptRoot/Get-PackageName.ps1" -ReleaseDirectory $release
+$version = & "$PSScriptRoot/Get-PackageName.ps1" -ReleaseDirectory $release -VersionOnly
 New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
-$msi = Join-Path ([IO.Path]::GetFullPath($OutputDirectory)) 'MouseKeyStudio-windows-x64.msi'
+$msi = Join-Path ([IO.Path]::GetFullPath($OutputDirectory)) "$package.msi"
 & $Wix build (Join-Path $project 'packaging/windows/MouseKeyStudio.wxs') -arch x64 `
     -ext WixToolset.UI.wixext/6.0.2 -ext WixToolset.Util.wixext/6.0.2 `
     '-d' "Version=$version" '-d' "ExeFile=$gui" `
