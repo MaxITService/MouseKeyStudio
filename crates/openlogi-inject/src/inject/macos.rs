@@ -139,14 +139,21 @@ pub(super) fn execute(action: &Action) {
 /// Synthesise a click for `button` at the cursor location. Extra buttons
 /// post the real button4/5 the OS treats as back/forward.
 fn dispatch_click(button: MouseButton) {
+    hold_mouse_button(button, KeyPhase::Down);
+    hold_mouse_button(button, KeyPhase::Up);
+}
+
+/// Emit one mouse-button edge for a held synthetic click. Extra buttons
+/// post the real button4/5 the OS treats as back/forward.
+pub(super) fn hold_mouse_button(button: MouseButton, phase: KeyPhase) {
     match button {
-        MouseButton::Left => post_click(CGMouseButton::Left),
-        MouseButton::Right => post_click(CGMouseButton::Right),
-        MouseButton::Middle => post_click(CGMouseButton::Center),
+        MouseButton::Left => post_mouse_button_phase(CGMouseButton::Left, None, phase),
+        MouseButton::Right => post_mouse_button_phase(CGMouseButton::Right, None, phase),
+        MouseButton::Middle => post_mouse_button_phase(CGMouseButton::Center, None, phase),
         // Button numbers are 0-indexed (3 = back / "button 4", 4 = forward /
         // "button 5").
-        MouseButton::Back => post_other_button(3),
-        MouseButton::Forward => post_other_button(4),
+        MouseButton::Back => post_mouse_button_phase(CGMouseButton::Center, Some(3), phase),
+        MouseButton::Forward => post_mouse_button_phase(CGMouseButton::Center, Some(4), phase),
     }
 }
 
@@ -292,64 +299,38 @@ fn nx_key(key: MediaKey) -> i32 {
     }
 }
 
-/// Post a mouse-down + mouse-up pair for `button` at the cursor's current
-/// location.
+/// Post one mouse-button edge at the cursor's current location.
 ///
-/// Posted at the HID tap location, so OpenLogi's own event tap sees the
-/// synthetic click too: a `LeftClick`/`RightClick` flows straight through
-/// (the tap never owns the primary buttons), and a `MiddleClick` is left
-/// alone unless the user has *also* remapped the middle button.
-fn post_click(button: CGMouseButton) {
+/// Posted at the HID tap location and tagged via [`tag_synthetic`] so
+/// OpenLogi's own event tap ignores its own injections instead of
+/// re-translating them into fresh presses. `CGMouseButton` only names
+/// Left/Right/Center, so extra buttons override `MOUSE_EVENT_BUTTON_NUMBER`
+/// on an `OtherMouse` event (3 = back / "button 4", 4 = forward / "button 5").
+fn post_mouse_button_phase(button: CGMouseButton, button_number: Option<i64>, phase: KeyPhase) {
     let Ok(src) = CGEventSource::new(CGEventSourceStateID::HIDSystemState) else {
-        tracing::warn!("CGEventSource::new failed for click");
+        tracing::warn!(?phase, "CGEventSource::new failed for mouse button");
         return;
     };
     // A fresh event reports the current pointer location; mouse events need
     // an explicit position or they land at (0, 0).
     let location =
         CGEvent::new(src.clone()).map_or_else(|()| CGPoint::new(0., 0.), |e| e.location());
-    let (down, up) = match button {
-        CGMouseButton::Left => (CGEventType::LeftMouseDown, CGEventType::LeftMouseUp),
-        CGMouseButton::Right => (CGEventType::RightMouseDown, CGEventType::RightMouseUp),
-        CGMouseButton::Center => (CGEventType::OtherMouseDown, CGEventType::OtherMouseUp),
+    let kind = match (button, phase) {
+        (CGMouseButton::Left, KeyPhase::Down) => CGEventType::LeftMouseDown,
+        (CGMouseButton::Left, KeyPhase::Up) => CGEventType::LeftMouseUp,
+        (CGMouseButton::Right, KeyPhase::Down) => CGEventType::RightMouseDown,
+        (CGMouseButton::Right, KeyPhase::Up) => CGEventType::RightMouseUp,
+        (CGMouseButton::Center, KeyPhase::Down) => CGEventType::OtherMouseDown,
+        (CGMouseButton::Center, KeyPhase::Up) => CGEventType::OtherMouseUp,
     };
-    for (kind, phase) in [(down, "down"), (up, "up")] {
-        if let Ok(ev) = CGEvent::new_mouse_event(src.clone(), kind, location, button) {
-            tag_synthetic(&ev);
-            ev.post(CGEventTapLocation::HID);
-        } else {
-            tracing::warn!(phase, "CGEvent::new_mouse_event failed");
+    if let Ok(ev) = CGEvent::new_mouse_event(src, kind, location, button) {
+        if let Some(number) = button_number {
+            ev.set_integer_value_field(EventField::MOUSE_EVENT_BUTTON_NUMBER, number);
         }
-    }
-}
-
-/// Post a down + up pair for an "extra" mouse button by its raw button
-/// number (3 = back / "button 4", 4 = forward / "button 5"). These are the
-/// native events browsers and most apps interpret as back/forward.
-///
-/// `CGMouseButton` only names Left/Right/Center, so we create an
-/// `OtherMouse` event and override `MOUSE_EVENT_BUTTON_NUMBER` to address
-/// buttons ≥ 3. Tagged via [`tag_synthetic`] so OpenLogi's own event tap
-/// ignores it instead of re-translating it into a Back/Forward press.
-fn post_other_button(button_number: i64) {
-    let Ok(src) = CGEventSource::new(CGEventSourceStateID::HIDSystemState) else {
-        tracing::warn!("CGEventSource::new failed for extra mouse button");
-        return;
-    };
-    let location =
-        CGEvent::new(src.clone()).map_or_else(|()| CGPoint::new(0., 0.), |e| e.location());
-    for (kind, phase) in [
-        (CGEventType::OtherMouseDown, "down"),
-        (CGEventType::OtherMouseUp, "up"),
-    ] {
-        if let Ok(ev) = CGEvent::new_mouse_event(src.clone(), kind, location, CGMouseButton::Center)
-        {
-            ev.set_integer_value_field(EventField::MOUSE_EVENT_BUTTON_NUMBER, button_number);
-            tag_synthetic(&ev);
-            ev.post(CGEventTapLocation::HID);
-        } else {
-            tracing::warn!(phase, "CGEvent::new_mouse_event failed for extra button");
-        }
+        tag_synthetic(&ev);
+        ev.post(CGEventTapLocation::HID);
+    } else {
+        tracing::warn!(?phase, "CGEvent::new_mouse_event failed");
     }
 }
 

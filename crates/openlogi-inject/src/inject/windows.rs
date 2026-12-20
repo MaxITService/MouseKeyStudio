@@ -446,16 +446,36 @@ mod shell_tests {
     }
 }
 
-fn post_click(button: MouseButton) {
-    let (down, up, data) = match button {
+fn mouse_button_flags(button: MouseButton) -> (u32, u32, i32) {
+    match button {
         MouseButton::Left => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, 0),
         MouseButton::Right => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, 0),
         MouseButton::Middle => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP, 0),
         // Extra buttons share the X flag pair; mouseData carries which one.
         MouseButton::Back => (MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, i32::from(XBUTTON1)),
         MouseButton::Forward => (MOUSEEVENTF_XDOWN, MOUSEEVENTF_XUP, i32::from(XBUTTON2)),
+    }
+}
+
+fn mouse_button_input(button: MouseButton, phase: KeyPhase) -> INPUT {
+    let (down, up, data) = mouse_button_flags(button);
+    let flags = match phase {
+        KeyPhase::Down => down,
+        KeyPhase::Up => up,
     };
-    send_inputs(&[mouse_input(down, data), mouse_input(up, data)]);
+    mouse_input(flags, data)
+}
+
+fn post_click(button: MouseButton) {
+    send_inputs(&[
+        mouse_button_input(button, KeyPhase::Down),
+        mouse_button_input(button, KeyPhase::Up),
+    ]);
+}
+
+/// Emit one mouse-button edge for a held synthetic click.
+pub(super) fn hold_mouse_button(button: MouseButton, phase: KeyPhase) {
+    send_inputs(&[mouse_button_input(button, phase)]);
 }
 
 /// Post the already-resolved key `key` with `modifiers` held around it.
@@ -727,6 +747,54 @@ mod tests {
             .parse::<KeyCombo>()
             .expect("test key must be valid")
             .key()
+    }
+
+    #[test]
+    fn mouse_button_edges_use_separate_down_and_up_inputs() {
+        let cases = [
+            (
+                super::MouseButton::Left,
+                super::MOUSEEVENTF_LEFTDOWN,
+                super::MOUSEEVENTF_LEFTUP,
+                0u32,
+            ),
+            (
+                super::MouseButton::Right,
+                super::MOUSEEVENTF_RIGHTDOWN,
+                super::MOUSEEVENTF_RIGHTUP,
+                0u32,
+            ),
+            (
+                super::MouseButton::Middle,
+                super::MOUSEEVENTF_MIDDLEDOWN,
+                super::MOUSEEVENTF_MIDDLEUP,
+                0u32,
+            ),
+            (
+                super::MouseButton::Back,
+                super::MOUSEEVENTF_XDOWN,
+                super::MOUSEEVENTF_XUP,
+                u32::from(super::XBUTTON1),
+            ),
+            (
+                super::MouseButton::Forward,
+                super::MOUSEEVENTF_XDOWN,
+                super::MOUSEEVENTF_XUP,
+                u32::from(super::XBUTTON2),
+            ),
+        ];
+        for (button, expected_down, expected_up, expected_data) in cases {
+            let down = super::mouse_button_input(button, super::KeyPhase::Down);
+            let up = super::mouse_button_input(button, super::KeyPhase::Up);
+            assert_eq!(down.r#type, super::INPUT_MOUSE);
+            assert_eq!(up.r#type, super::INPUT_MOUSE);
+            // SAFETY: both records were built by `mouse_input` with `INPUT_MOUSE`.
+            let (down_mi, up_mi) = unsafe { (down.Anonymous.mi, up.Anonymous.mi) };
+            assert_eq!(down_mi.dwFlags, expected_down);
+            assert_eq!(up_mi.dwFlags, expected_up);
+            assert_eq!(down_mi.mouseData, expected_data);
+            assert_eq!(up_mi.mouseData, expected_data);
+        }
     }
 
     #[test]

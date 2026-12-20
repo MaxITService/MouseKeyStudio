@@ -15,7 +15,7 @@ use std::io;
 use std::sync::{Arc, Mutex, PoisonError, RwLock, mpsc};
 use std::time::{Duration, Instant};
 
-use openlogi_core::binding::{Action, Binding, ButtonId};
+use openlogi_core::binding::{Action, Binding, ButtonId, Effect, MouseButton};
 use tracing::{debug, info, warn};
 
 use self::button::{
@@ -158,6 +158,39 @@ impl HeldShortcuts {
 
     fn end(&mut self, press: &PressToken) {
         self.by_press.remove(press);
+    }
+}
+
+/// Held synthetic mouse buttons owned by accepted press lifecycles.
+///
+/// Keeping down/up aligned with the physical press gives applications and games
+/// a real hold duration and supports dragging with remapped click actions.
+#[derive(Default)]
+struct HeldMouseButtons {
+    by_press: HashMap<PressToken, openlogi_inject::HeldMouseButton>,
+}
+
+impl HeldMouseButtons {
+    fn start(&mut self, press: &PressToken, button: MouseButton) {
+        match self.by_press.entry(press.clone()) {
+            std::collections::hash_map::Entry::Occupied(mut held) => {
+                held.get_mut().replace(button);
+            }
+            std::collections::hash_map::Entry::Vacant(slot) => {
+                slot.insert(openlogi_inject::press_mouse_hold(button));
+            }
+        }
+    }
+
+    fn end(&mut self, press: &PressToken) {
+        self.by_press.remove(press);
+    }
+}
+
+fn held_click_for(lifetime: ActionLifetime, action: &Action) -> Option<MouseButton> {
+    match (lifetime, action.effect()) {
+        (ActionLifetime::Held, Effect::Click(button)) => Some(button),
+        _ => None,
     }
 }
 
@@ -614,6 +647,7 @@ impl HeldDpiShifts {
 struct ButtonEventHandler {
     executor: ActionExecutor,
     held: HeldShortcuts,
+    held_clicks: HeldMouseButtons,
     held_dpi: HeldDpiShifts,
     macros: HashMap<PressToken, openlogi_inject::MacroPlayback>,
     releasing_macros: Vec<openlogi_inject::MacroPlayback>,
@@ -624,6 +658,7 @@ impl ButtonEventHandler {
         Self {
             executor,
             held: HeldShortcuts::default(),
+            held_clicks: HeldMouseButtons::default(),
             held_dpi: HeldDpiShifts::default(),
             macros: HashMap::new(),
             releasing_macros: Vec::new(),
@@ -667,6 +702,7 @@ impl ButtonEventHandler {
             }
             ButtonRuntimeEvent::Ended { press, reason } => {
                 self.held.end(press.token());
+                self.held_clicks.end(press.token());
                 self.held_dpi.end(&self.executor, press.token());
                 if let Some(playback) = self.macros.remove(press.token())
                     && matches!(reason, EndReason::Released)
@@ -696,9 +732,16 @@ impl ButtonEventHandler {
         target: ActionDispatchTarget,
         lifetime: ActionLifetime,
     ) {
-        if (action.held_chord().is_some() || matches!(action, Action::Macro(_)))
+        let held_click = held_click_for(lifetime, action);
+        if (action.held_chord().is_some()
+            || held_click.is_some()
+            || matches!(action, Action::Macro(_)))
             && target.resolve(action).is_none()
         {
+            return;
+        }
+        if let Some(button) = held_click {
+            self.held_clicks.start(press, button);
             return;
         }
         if let Action::Macro(sequence) = action {
@@ -1693,5 +1736,20 @@ mod tests {
                 .0,
             Some(newer)
         );
+    }
+
+    #[test]
+    fn mouse_clicks_hold_for_held_presses_and_pulse_for_one_shot_triggers() {
+        for (action, button) in [
+            (Action::LeftClick, MouseButton::Left),
+            (Action::RightClick, MouseButton::Right),
+            (Action::MiddleClick, MouseButton::Middle),
+            (Action::MouseBack, MouseButton::Back),
+            (Action::MouseForward, MouseButton::Forward),
+        ] {
+            assert_eq!(held_click_for(ActionLifetime::Held, &action), Some(button));
+            assert_eq!(held_click_for(ActionLifetime::Once, &action), None);
+        }
+        assert_eq!(held_click_for(ActionLifetime::Held, &Action::Copy), None);
     }
 }

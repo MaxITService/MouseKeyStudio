@@ -666,6 +666,15 @@ fn click(button: KeyCode) {
     emit(&[key_ev(button, 0), syn()]);
 }
 
+/// Emit one mouse-button edge in its own `SYN_REPORT` frame.
+pub(super) fn hold_mouse_button(button: MouseButton, phase: KeyPhase) {
+    let value = match phase {
+        KeyPhase::Down => 1,
+        KeyPhase::Up => 0,
+    };
+    emit(&[key_ev(mouse_button_code(button), value), syn()]);
+}
+
 pub(super) fn post_scroll(delta: ScrollDelta) {
     let ScrollDelta::WheelTicks { .. } = delta else {
         tracing::debug!("pixel scroll output is unsupported on Linux");

@@ -13,7 +13,7 @@ use std::sync::{LazyLock, Mutex, PoisonError};
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use openlogi_core::binding::KeyboardUsage;
-use openlogi_core::binding::{Action, HeldKeys, KeyCombo};
+use openlogi_core::binding::{Action, HeldKeys, KeyCombo, MouseButton};
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 use openlogi_core::binding::{Script, WorkflowStep};
 use openlogi_core::scroll::ScrollDelta;
@@ -211,6 +211,58 @@ impl HeldOutput {
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 static HELD_OUTPUT: LazyLock<Mutex<HeldOutput>> =
     LazyLock::new(|| Mutex::new(HeldOutput::default()));
+
+/// Edge transitions emitted for one held mouse-button state change.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[derive(Debug, Default, PartialEq, Eq)]
+struct MouseHoldTransition {
+    up: Option<MouseButton>,
+    down: Option<MouseButton>,
+}
+
+/// Reference counts for synthetic mouse buttons across active holds.
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+#[derive(Default)]
+struct HeldMouseOutput {
+    owners: HashMap<MouseButton, usize>,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+impl HeldMouseOutput {
+    fn transition(
+        &mut self,
+        released: Option<MouseButton>,
+        pressed: Option<MouseButton>,
+    ) -> MouseHoldTransition {
+        if released == pressed {
+            return MouseHoldTransition::default();
+        }
+        let mut up = None;
+        if let Some(button) = released {
+            match self.owners.get_mut(&button) {
+                Some(owners) if *owners > 1 => *owners -= 1,
+                Some(_) => {
+                    self.owners.remove(&button);
+                    up = Some(button);
+                }
+                None => {}
+            }
+        }
+        let mut down = None;
+        if let Some(button) = pressed {
+            let owners = self.owners.entry(button).or_default();
+            if *owners == 0 {
+                down = Some(button);
+            }
+            *owners += 1;
+        }
+        MouseHoldTransition { up, down }
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+static HELD_MOUSE_OUTPUT: LazyLock<Mutex<HeldMouseOutput>> =
+    LazyLock::new(|| Mutex::new(HeldMouseOutput::default()));
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn held_keys(combo: &KeyCombo, held: HeldKeys) -> Vec<HeldKey> {
@@ -514,6 +566,89 @@ fn hold_transition(
     }
 }
 
+/// One synthetic held mouse button, released exactly once when dropped.
+///
+/// Keep this value with the physical press lifecycle so applications and games
+/// see a real press-to-release duration and can drag or hold the button.
+/// Replacing its button preserves a button shared with another live hold;
+/// cancellation, shutdown, and unwinding all release it through [`Drop`].
+#[must_use = "dropping the held mouse button immediately releases its synthetic output"]
+pub struct HeldMouseButton {
+    button: MouseButton,
+}
+
+impl HeldMouseButton {
+    /// Replace this held mouse button without releasing a button shared by
+    /// another active hold.
+    pub fn replace(&mut self, button: MouseButton) {
+        let old = std::mem::replace(&mut self.button, button);
+        mouse_hold_transition(Some(old), Some(self.button));
+    }
+}
+
+impl Drop for HeldMouseButton {
+    fn drop(&mut self) {
+        mouse_hold_transition(Some(self.button), None);
+    }
+}
+
+/// Synthesise the down edge of `button` and return its release owner.
+///
+/// Keep the returned [`HeldMouseButton`] until the physical press ends. Prefer
+/// [`execute`] when the caller does not own a matching terminal event.
+pub fn press_mouse_hold(button: MouseButton) -> HeldMouseButton {
+    // Construct the owner before posting the edge so unwinding from the
+    // platform backend still balances any ownership transition it completed.
+    let held = HeldMouseButton { button };
+    mouse_hold_transition(None, Some(held.button));
+    held
+}
+
+fn mouse_hold_transition(released: Option<MouseButton>, pressed: Option<MouseButton>) {
+    cfg_select! {
+        target_os = "macos" => {
+            let mut output = HELD_MOUSE_OUTPUT
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let transition = output.transition(released, pressed);
+            if let Some(button) = transition.up {
+                macos::hold_mouse_button(button, KeyPhase::Up);
+            }
+            if let Some(button) = transition.down {
+                macos::hold_mouse_button(button, KeyPhase::Down);
+            }
+        }
+        target_os = "linux" => {
+            let mut output = HELD_MOUSE_OUTPUT
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let transition = output.transition(released, pressed);
+            if let Some(button) = transition.up {
+                linux::hold_mouse_button(button, KeyPhase::Up);
+            }
+            if let Some(button) = transition.down {
+                linux::hold_mouse_button(button, KeyPhase::Down);
+            }
+        }
+        target_os = "windows" => {
+            let mut output = HELD_MOUSE_OUTPUT
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let transition = output.transition(released, pressed);
+            if let Some(button) = transition.up {
+                windows::hold_mouse_button(button, KeyPhase::Up);
+            }
+            if let Some(button) = transition.down {
+                windows::hold_mouse_button(button, KeyPhase::Down);
+            }
+        }
+        _ => {
+            let _ = (released, pressed);
+            tracing::warn!("held mouse button output unsupported on this platform");
+        }
+    }
+}
+
 /// Run `post` with the synthetic modifiers held chords keep down, under the
 /// lock that orders held-chord edges.
 ///
@@ -784,10 +919,10 @@ mod tests {
     use openlogi_core::scroll::ScrollDelta;
 
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-    use openlogi_core::binding::{HeldKeys, KeyCombo};
+    use openlogi_core::binding::{HeldKeys, KeyCombo, MouseButton};
 
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-    use super::{HeldKey, HeldOutput, HoldTransition};
+    use super::{HeldKey, HeldMouseOutput, HeldOutput, HoldTransition, MouseHoldTransition};
     use super::{QuantizedScroll, ScrollQuantizer};
 
     /// Synthetic high-resolution input: eight eighth-ticks must total exactly
@@ -857,6 +992,49 @@ mod tests {
                 up: vec![HeldKey::Control, HeldKey::Key(control_b.key())],
                 down: vec![],
                 tap: None,
+            }
+        );
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+    #[test]
+    fn shared_mouse_button_stays_down_until_its_last_hold_ends() {
+        let mut output = HeldMouseOutput::default();
+
+        assert_eq!(
+            output.transition(None, Some(MouseButton::Back)),
+            MouseHoldTransition {
+                up: None,
+                down: Some(MouseButton::Back),
+            }
+        );
+        assert_eq!(
+            output.transition(None, Some(MouseButton::Back)),
+            MouseHoldTransition::default()
+        );
+        assert_eq!(
+            output.transition(Some(MouseButton::Back), Some(MouseButton::Back)),
+            MouseHoldTransition::default()
+        );
+        assert_eq!(
+            output.transition(Some(MouseButton::Back), Some(MouseButton::Forward)),
+            MouseHoldTransition {
+                up: None,
+                down: Some(MouseButton::Forward),
+            }
+        );
+        assert_eq!(
+            output.transition(Some(MouseButton::Back), None),
+            MouseHoldTransition {
+                up: Some(MouseButton::Back),
+                down: None,
+            }
+        );
+        assert_eq!(
+            output.transition(Some(MouseButton::Forward), None),
+            MouseHoldTransition {
+                up: Some(MouseButton::Forward),
+                down: None,
             }
         );
     }
