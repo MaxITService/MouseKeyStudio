@@ -10,6 +10,8 @@ pub(crate) enum SetupStatus {
     Idle,
     Pending,
     Failed,
+    /// Refused: the agent is not in a folder protected by administrator rights.
+    UnprotectedLocation,
 }
 
 impl AppState {
@@ -88,6 +90,11 @@ impl AppState {
                             !state.commit_autostart_preferences(preferences)
                         }
                         Ok(Outcome::Cancelled) => false,
+                        Ok(Outcome::UnprotectedLocation) => {
+                            tracing::warn!("administrator autostart refused: the agent is outside Program Files");
+                            state.autostart_setup = SetupStatus::UnprotectedLocation;
+                            false
+                        }
                         Err(error) => {
                             tracing::warn!(%error, "administrator autostart setup failed");
                             state.autostart_setup = SetupStatus::Failed;

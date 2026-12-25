@@ -10,10 +10,30 @@ pub(crate) struct Preferences {
     pub(crate) at_login: bool,
 }
 
-/// Cancellation is an ordinary outcome and leaves the saved switches alone.
+/// Only [`Outcome::Applied`] changes the saved switches.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Outcome {
     Applied,
+    /// The user declined the UAC prompt.
     Cancelled,
+    /// The agent is outside Program Files, where any program could replace it
+    /// and gain administrator rights at the next sign-in.
+    UnprotectedLocation,
+}
+
+/// Exit code of both scripts for [`Outcome::UnprotectedLocation`].
+const UNPROTECTED_EXIT: i32 = 3;
+
+/// PowerShell that exits unless `exe` is under Program Files. The folder comes
+/// from the known-folder API, not from the caller-controlled environment.
+fn location_guard(exe: &str) -> String {
+    format!(
+        r"$exe = [IO.Path]::GetFullPath({})
+$protected = @('ProgramFiles', 'ProgramFilesX86') | ForEach-Object {{ [Environment]::GetFolderPath($_) }} | Where-Object {{ $_ -and $exe.StartsWith($_ + '\', [StringComparison]::OrdinalIgnoreCase) }}
+if (!$protected) {{ exit {UNPROTECTED_EXIT} }}
+",
+        literal(exe),
+    )
 }
 
 /// The elevated logon task is named `{prefix}{account SID}-{profile}`; the
@@ -60,6 +80,7 @@ fn setup_script(exe: &Path, preferences: Preferences) -> Result<String, String> 
     let operation = if preferences.administrator {
         format!(
             r"
+{}
 $identity = [Security.Principal.WindowsIdentity]::GetCurrent()
 if ($identity.User.Value -ne $user) {{ throw 'Administrator sign-in account required' }}
 $action = New-ScheduledTaskAction -Execute {}
@@ -69,6 +90,7 @@ $settings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) 
 Register-ScheduledTask -TaskName $name -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null
 {}
 ",
+            location_guard(exe),
             literal(exe),
             if preferences.at_login {
                 ""
@@ -92,10 +114,17 @@ pub(crate) fn configure(exe: &Path, preferences: Preferences) -> Result<Outcome,
     use std::os::windows::process::CommandExt as _;
 
     let script = setup_script(exe, preferences)?;
+    // Refuse before the UAC prompt; the elevated script checks again.
+    let guard = if preferences.administrator {
+        location_guard(exe.to_str().ok_or("agent path is not valid Unicode")?)
+    } else {
+        String::new()
+    };
     // Capture the caller's SID *before* elevation: alternate admin credentials
     // must not quietly install this user's mouse agent for a different account.
     let wrapper = format!(
         r"$ErrorActionPreference = 'Stop'
+{guard}
 $user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $script = '$user = ' + [char]39 + $user + [char]39 + ';' + {}
 $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($script))
@@ -121,6 +150,7 @@ try {{
     match status.code() {
         Some(0) => Ok(Outcome::Applied),
         Some(2) => Ok(Outcome::Cancelled),
+        Some(UNPROTECTED_EXIT) => Ok(Outcome::UnprotectedLocation),
         _ => Err("Windows could not update administrator autostart".to_owned()),
     }
 }
@@ -150,6 +180,48 @@ mod tests {
             task_name("S-1-5-21-1"),
             format!("MouseKeyStudioAgent-Admin-S-1-5-21-1{suffix}")
         );
+    }
+
+    /// Refused before the UAC prompt, so this never reaches elevation.
+    #[test]
+    fn an_agent_outside_program_files_is_never_elevated_at_sign_in() {
+        let program_files = std::env::var("ProgramFiles").expect("a Windows environment");
+        for exe in [
+            r"C:\Users\someone\AppData\Local\Programs\MouseKeyStudio\mks-agent.exe".to_owned(),
+            format!(r"{program_files}Evil\mks-agent.exe"),
+            format!(r"{program_files}\..\Users\mks-agent.exe"),
+        ] {
+            let outcome = configure(
+                Path::new(&exe),
+                Preferences {
+                    administrator: true,
+                    at_login: true,
+                },
+            );
+            assert_eq!(outcome, Ok(Outcome::UnprotectedLocation), "{exe}");
+        }
+    }
+
+    #[test]
+    fn the_location_guard_accepts_program_files_only_and_never_blocks_removal() {
+        let program_files = std::env::var("ProgramFiles").expect("a Windows environment");
+        let exe = format!(r"{program_files}\MouseKeyStudio\mks-agent.exe");
+        let status = std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command"])
+            .arg(format!("{}exit 0", location_guard(&exe)))
+            .status()
+            .expect("PowerShell runs");
+        assert_eq!(status.code(), Some(0));
+
+        let removal = setup_script(
+            Path::new(r"C:\Portable\mks-agent.exe"),
+            Preferences {
+                administrator: false,
+                at_login: false,
+            },
+        )
+        .expect("a Unicode path");
+        assert!(!removal.contains("GetFolderPath"), "{removal}");
     }
 
     #[test]

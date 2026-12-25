@@ -342,6 +342,9 @@ fn administrator_autostart_item() -> SettingItem {
             let message = match status {
                 Some(AutostartSetupStatus::Pending) => Some(tr!("app.autostart_setup_pending")),
                 Some(AutostartSetupStatus::Failed) => Some(tr!("app.autostart_setup_failed")),
+                Some(AutostartSetupStatus::UnprotectedLocation) => {
+                    Some(tr!("app.autostart_setup_unprotected"))
+                }
                 _ => None,
             };
             v_flex()
