@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Independent per-user MSI. GUIDs intentionally differ from upstream OpenLogi. -->
+<!-- Independent per-machine MSI: the agent can run elevated, so its files must not be
+     writable without administrator rights. GUIDs intentionally differ from upstream OpenLogi. -->
 <?if $(sys.BUILDARCH) = arm64 ?>
   <?define UpgradeCode = "F75ADADD-B8AC-4E3B-9F9C-CDC84979CF21" ?>
 <?else?>
@@ -10,8 +11,14 @@
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
   <Package Name="Mouse &amp; Key Studio" Manufacturer="Maxim Fomin"
            Version="$(var.Version)" UpgradeCode="$(var.UpgradeCode)"
-           Language="1033" Scope="perUser" Compressed="yes">
+           Language="1033" Scope="perMachine" Compressed="yes">
     <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of Mouse &amp; Key Studio is already installed." />
+    <!-- Windows Installer cannot upgrade a per-user product from a per-machine one. -->
+    <Property Id="PERUSERINSTALL" Secure="yes">
+      <RegistrySearch Id="PerUserReceipt" Root="HKCU" Key="Software\MouseKeyStudio" Name="InstallLocation" Type="raw" />
+    </Property>
+    <Launch Condition="Installed OR NOT PERUSERINSTALL"
+            Message="An earlier version of Mouse &amp; Key Studio is installed for your user account only. In that version, turn off administrator start and launch at login. Then uninstall it in Windows Settings and run this installer again. Your settings are kept." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
     <UI>
       <TextStyle Id="WixUI_Font_Normal" FaceName="Tahoma" Size="8" />
@@ -30,11 +37,9 @@
       <Publish Dialog="ExitDialog" Control="Finish" Event="EndDialog" Value="Return" Order="999" />
       <ui:WixUI Id="WixUI_Common" />
     </UI>
-    <StandardDirectory Id="LocalAppDataFolder">
-      <Directory Id="ProgramsFolder" Name="Programs">
-        <Directory Id="INSTALLFOLDER" Name="MouseKeyStudio">
-          <Directory Id="BINFOLDER" Name="bin" />
-        </Directory>
+    <StandardDirectory Id="ProgramFiles6432Folder">
+      <Directory Id="INSTALLFOLDER" Name="MouseKeyStudio">
+        <Directory Id="BINFOLDER" Name="bin" />
       </Directory>
     </StandardDirectory>
     <ComponentGroup Id="App" Directory="INSTALLFOLDER">
@@ -54,7 +59,7 @@
     <ComponentGroup Id="Cli" Directory="BINFOLDER">
       <Component Id="CliExecutable">
         <File Id="CliExe" Name="mks.exe" Source="$(var.CliExeFile)" KeyPath="yes" />
-        <Environment Id="CliPath" Name="PATH" Value="[BINFOLDER]" Action="set" Part="last" Permanent="no" System="no" />
+        <Environment Id="CliPath" Name="PATH" Value="[BINFOLDER]" Action="set" Part="last" Permanent="no" System="yes" />
       </Component>
     </ComponentGroup>
     <!-- Only this distribution's process names; never terminate upstream helpers. -->
@@ -65,8 +70,8 @@
     <StandardDirectory Id="ProgramMenuFolder">
       <Component Id="StartMenuShortcut">
         <Shortcut Id="AppShortcut" Name="Mouse &amp; Key Studio" Target="[INSTALLFOLDER]MouseKeyStudio.exe" WorkingDirectory="INSTALLFOLDER" />
-        <RegistryValue Root="HKCU" Key="Software\MouseKeyStudio" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
-        <RegistryValue Root="HKCU" Key="Software\MouseKeyStudio"
+        <RegistryValue Root="HKLM" Key="Software\MouseKeyStudio" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+        <RegistryValue Root="HKLM" Key="Software\MouseKeyStudio"
                        Name="InstallLocation"
                        Type="string"
                        Value="[INSTALLFOLDER]" />

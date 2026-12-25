@@ -87,6 +87,7 @@ fn packaging_supplies_the_portable_marker_and_path_bound_msi_receipt() {
         .unwrap()
         .replace("\r\n", "\n");
     assert!(wix.contains("Name=\"InstallLocation\"\n                       Type=\"string\"\n                       Value=\"[INSTALLFOLDER]\""));
+    assert!(wix.contains("Scope=\"perMachine\""));
     assert!(
         !wix.contains("mousekey-studio-portable.toml"),
         "MSI must not install the portable marker"

@@ -5,11 +5,11 @@ use super::{InstallationSource, same_path};
 #[cfg(target_os = "windows")]
 pub(super) fn detect(executable: &Path) -> InstallationSource {
     use winreg::RegKey;
-    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ, KEY_WOW64_64KEY};
+    use winreg::enums::{HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY};
 
-    // Both shipped architectures use 64-bit MSI components. A machine-wide
-    // install or another user's registration cannot own this per-user copy.
-    let location = RegKey::predef(HKEY_CURRENT_USER)
+    // Both shipped architectures use 64-bit MSI components. The receipt is
+    // machine-wide: a per-user key could be written without admin rights.
+    let location = RegKey::predef(HKEY_LOCAL_MACHINE)
         .open_subkey_with_flags(r"Software\MouseKeyStudio", KEY_READ | KEY_WOW64_64KEY)
         .ok()
         .filter(|key| key.get_value::<u32, _>("Installed").ok() == Some(1))
