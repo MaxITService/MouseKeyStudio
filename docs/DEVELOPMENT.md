@@ -463,9 +463,9 @@ the updater does not yet change behavior based on it.
   rpm, and pacman for ownership of the exact executable by `openlogi`.
   Package queries are read-only, with a two-second timeout per command.
 - **Windows:** the MSI writes its `InstallLocation` under
-  `HKCU\Software\OpenLogi`; only a matching executable is `WindowsMsi`.
-  The ZIP carries `openlogi-installation.json` next to `OpenLogi.exe` and is
-  `WindowsPortable`. A matching MSI registration takes precedence.
+  `HKLM\Software\MouseKeyStudio`; only a matching executable is `WindowsMsi`.
+  The ZIP carries `mousekey-studio-portable.toml` next to `MouseKeyStudio.exe`
+  and is `WindowsPortable`. A matching MSI registration takes precedence.
 - **Unknown:** unmarked Windows releases predating these markers, bare
   source/manual installs, or otherwise inconclusive ownership. Missing
   metadata never implies a portable ZIP or a DMG.

@@ -12,7 +12,7 @@ never runs on PRs or pushes, and neither publishes a release nor uses signing
 secrets. Download its artifacts within 90 days:
 
 - `MouseKeyStudio-<version>-windows-x64.zip` — portable, settings in its `settings` subfolder.
-- `MouseKeyStudio-<version>-windows-x64.msi` — current-user installation, separate settings.
+- `MouseKeyStudio-<version>-windows-x64.msi` — installation for all users in Program Files (needs administrator approval), separate settings.
 
 The optional input is a **public** minisign verification key, not a private key.
 Without it the application explicitly disables automatic updates. Executables

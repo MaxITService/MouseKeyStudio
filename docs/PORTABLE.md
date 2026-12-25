@@ -89,13 +89,23 @@ included. Not affiliated with Logitech or endorsed by upstream maintainers.
 
 ## MSI edition
 
-The MSI installs this application for the current user under
-`%LOCALAPPDATA%\Programs\MouseKeyStudio` and adds `bin\mks.exe` to the user PATH.
-It uses the user-profile settings pointer by default, rather than portable
+The MSI installs this application for all users under
+`%ProgramFiles%\MouseKeyStudio`, so installing it needs administrator approval
+(UAC), and adds `bin\mks.exe` to the system PATH. It uses the user-profile settings pointer by default, rather than portable
 `settings`. Its receipt must match the actual running GUI before in-app updates
 are offered. It neither upgrades nor removes upstream OpenLogi.
 An optional administrator-autostart feature requires a separate explicit UAC
-request; normal installation and use do not require it.
+request; normal use does not require it. It works only while the application is
+in Program Files, where programs without administrator rights cannot replace it.
+The MSI edition meets this; a portable folder elsewhere is refused. Turning
+administrator start off works from any location.
+
+**Upgrading from version 0.8.24 or earlier of the MSI edition.** Those versions
+installed for one user under `%LOCALAPPDATA%\Programs\MouseKeyStudio`, and this
+installer refuses to run beside them. In the old application turn off
+administrator start and launch at login, uninstall it in Windows Settings, then
+run the new installer. Your settings are kept.
+
 Before uninstalling, turn off launch at login in the app. If administrator
 autostart was enabled, disable it there first; removing that separately approved
 scheduled task may require administrator approval. Uninstalling preserves profiles.
