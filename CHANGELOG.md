@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.25] - 2026-12-25
+
+### Changed
+
+- The MSI now installs for all users into Program Files, asks for administrator approval and adds `bin\mks.exe` to the system PATH.
+- **If you use the MSI edition:** turn off administrator start and launch at login in the old version, uninstall it in Windows Settings, then run the new installer. It refuses to install beside the old per-user copy. Your settings are kept.
+- Start as administrator at sign-in is now set up only when the application is in Program Files. Portable copies elsewhere are refused; turning it off works from anywhere. If you enabled it for a copy outside Program Files, turn it off.
+
+### Security
+
+- Fixed a way for a program without administrator rights to gain them: it could replace the agent in the user-writable install folder, and the sign-in task then started the replacement as administrator.
+
 ## [0.8.24] - 2026-12-20
 
 ### Fixed
